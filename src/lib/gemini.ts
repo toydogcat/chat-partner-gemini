@@ -23,6 +23,13 @@ function getGeminiClient() {
   });
 }
 
+export interface ChatResult {
+  success: boolean;
+  data?: any;
+  searchSources?: any[];
+  error?: string;
+}
+
 export async function chatWithAI({
   message,
   history = [],
@@ -37,19 +44,20 @@ export async function chatWithAI({
   goal?: string;
   language?: string;
   searchEnabled?: boolean;
-}) {
-  const ai = getGeminiClient();
+}): Promise<ChatResult> {
+  try {
+    const ai = getGeminiClient();
 
-  let styleInstruction = "";
-  if (style === "chitchat") {
-    styleInstruction = "Keep your conversational response (the 'reply') friendly, brief, and very natural like a casual friend. Provide minor, gentle grammar tips in correctedUserInput only when there's a clear mistake. Don't be pedantic.";
-  } else if (style === "coach") {
-    styleInstruction = "Act as a strict, encouraging professional language teacher. Put strong effort into correctedUserInput: meticulously analyze user's message grammar, spelling, phrasing, and vocabulary choices. Provide clear explanations about grammar rules and vocabulary enhancements. Keep evaluation scores critical but constructive.";
-  } else {
-    styleInstruction = "Act as a balanced conversation companion. Naturally reply to their topic while gently correcting any obvious mistakes to keep the conversation flowing smoothly. Provide clear, straightforward grammar and vocabulary guidance.";
-  }
+    let styleInstruction = "";
+    if (style === "chitchat") {
+      styleInstruction = "Keep your conversational response (the 'reply') friendly, brief, and very natural like a casual friend. Provide minor, gentle grammar tips in correctedUserInput only when there's a clear mistake. Don't be pedantic.";
+    } else if (style === "coach") {
+      styleInstruction = "Act as a strict, encouraging professional language teacher. Put strong effort into correctedUserInput: meticulously analyze user's message grammar, spelling, phrasing, and vocabulary choices. Provide clear explanations about grammar rules and vocabulary enhancements. Keep evaluation scores critical but constructive.";
+    } else {
+      styleInstruction = "Act as a balanced conversation companion. Naturally reply to their topic while gently correcting any obvious mistakes to keep the conversation flowing smoothly. Provide clear, straightforward grammar and vocabulary guidance.";
+    }
 
-  const systemInstruction = `You are simulated as an elite, supportive AI language learning companion who helps users learn '${language}' focusing on the goal '${goal}'.
+    const systemInstruction = `You are simulated as an elite, supportive AI language learning companion who helps users learn '${language}' focusing on the goal '${goal}'.
 ${styleInstruction}
 
 Instructions:
@@ -72,83 +80,95 @@ Instructions:
 
 You must reply with a valid JSON object matching the requested schema. Use Traditional Chinese (繁體中文) ONLY for explanations, tips, and translations. Convert your entire answer format to JSON.`;
 
-  const chatMessages = history.map((h: any) => ({
-    role: h.role === "assistant" ? "model" as const : "user" as const,
-    parts: [{ text: h.text }]
-  }));
+    const chatMessages = history.map((h: any) => ({
+      role: h.role === "assistant" ? "model" as const : "user" as const,
+      parts: [{ text: h.text }]
+    }));
 
-  chatMessages.push({
-    role: "user" as const,
-    parts: [{ text: message }]
-  });
+    chatMessages.push({
+      role: "user" as const,
+      parts: [{ text: message }]
+    });
 
-  const config: any = {
-    systemInstruction,
-    responseMimeType: "application/json",
-    responseSchema: {
-      type: Type.OBJECT,
-      properties: {
-        correctedUserInput: {
-          type: Type.OBJECT,
-          properties: {
-            original: { type: Type.STRING },
-            corrected: { type: Type.STRING },
-            explanation: { type: Type.STRING },
-            hasCorrection: { type: Type.BOOLEAN }
+    const config: any = {
+      systemInstruction,
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          correctedUserInput: {
+            type: Type.OBJECT,
+            properties: {
+              original: { type: Type.STRING },
+              corrected: { type: Type.STRING },
+              explanation: { type: Type.STRING },
+              hasCorrection: { type: Type.BOOLEAN }
+            },
+            required: ["original", "corrected", "explanation", "hasCorrection"]
           },
-          required: ["original", "corrected", "explanation", "hasCorrection"]
-        },
-        evaluation: {
-          type: Type.OBJECT,
-          properties: {
-            grammarScore: { type: Type.INTEGER },
-            vocabularyScore: { type: Type.INTEGER },
-            pronunciationTip: { type: Type.STRING }
+          evaluation: {
+            type: Type.OBJECT,
+            properties: {
+              grammarScore: { type: Type.INTEGER },
+              vocabularyScore: { type: Type.INTEGER },
+              pronunciationTip: { type: Type.STRING }
+            },
+            required: ["grammarScore", "vocabularyScore", "pronunciationTip"]
           },
-          required: ["grammarScore", "vocabularyScore", "pronunciationTip"]
+          reply: { type: Type.STRING },
+          replyTranslation: { type: Type.STRING },
+          suggestions: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING }
+          }
         },
-        reply: { type: Type.STRING },
-        replyTranslation: { type: Type.STRING },
-        suggestions: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING }
-        }
-      },
-      required: ["correctedUserInput", "evaluation", "reply", "replyTranslation", "suggestions"]
+        required: ["correctedUserInput", "evaluation", "reply", "replyTranslation", "suggestions"]
+      }
+    };
+
+    if (searchEnabled) {
+      config.tools = [{ googleSearch: {} }];
     }
-  };
 
-  if (searchEnabled) {
-    config.tools = [{ googleSearch: {} }];
+    const response = await ai.models.generateContent({
+      model: "gemini-1.5-flash",
+      contents: chatMessages,
+      config
+    });
+
+    const text = response.text || "{}";
+    const parsedResponse = JSON.parse(text);
+
+    let searchSources: any[] = [];
+    const groundingMetadata = response.candidates?.[0]?.groundingMetadata;
+    const groundingChunks = groundingMetadata?.groundingChunks;
+    if (groundingChunks) {
+      searchSources = groundingChunks
+        .map((chunk: any) => ({
+          title: chunk.web?.title || chunk.web?.uri || "Web News Source",
+          uri: chunk.web?.uri || ""
+        }))
+        .filter((src: any) => src.uri);
+    }
+
+    return {
+      success: true,
+      data: parsedResponse,
+      searchSources
+    };
+  } catch (error: any) {
+    console.error("Gemini API Error:", error);
+    return {
+      success: false,
+      error: error.message || "發生未知錯誤"
+    };
   }
+}
 
-  const model = ai.getGenerativeModel({ model: "gemini-1.5-flash" }); // Changed to 1.5-flash as it's more common/stable
-
-  const response = await model.generateContent({
-    contents: chatMessages,
-    generationConfig: config
-  });
-
-  const text = response.response.text();
-  const parsedResponse = JSON.parse(text || "{}");
-
-  let searchSources: any[] = [];
-  const groundingMetadata = response.response.candidates?.[0]?.groundingMetadata;
-  const groundingChunks = groundingMetadata?.groundingChunks;
-  if (groundingChunks) {
-    searchSources = groundingChunks
-      .map((chunk: any) => ({
-        title: chunk.web?.title || chunk.web?.uri || "Web News Source",
-        uri: chunk.web?.uri || ""
-      }))
-      .filter((src: any) => src.uri);
-  }
-
-  return {
-    success: true,
-    data: parsedResponse,
-    searchSources
-  };
+export interface PracticeResult {
+  success: boolean;
+  data?: any;
+  error?: string;
 }
 
 export async function generatePractice({
@@ -159,10 +179,11 @@ export async function generatePractice({
   type?: "vocabulary" | "grammar";
   language?: string;
   goal?: string;
-}) {
-  const ai = getGeminiClient();
+}): Promise<PracticeResult> {
+  try {
+    const ai = getGeminiClient();
 
-  const prompt = `Generate a 5-question dynamic practice quiz that helps a primary-to-intermediate learner practice their '${type}' (Vocabulary/單字) or (Grammar/文法) in the target language '${language}' optimized for the goal '${goal}'.
+    const prompt = `Generate a 5-question dynamic practice quiz that helps a primary-to-intermediate learner practice their '${type}' (Vocabulary/單字) or (Grammar/文法) in the target language '${language}' optimized for the goal '${goal}'.
     If type is 'vocabulary', focus on keywords, expressions, and word definitions relative to '${goal}'.
     If type is 'grammar', focus on structural correction, sentence order, verb tenses, and speech pattern formatting.
 
@@ -178,42 +199,48 @@ export async function generatePractice({
 
     Format the final output strictly as a JSON object matching the requested schema.`;
 
-  const model = ai.getGenerativeModel({ model: "gemini-1.5-flash" });
-
-  const response = await model.generateContent({
-    contents: [{ role: "user", parts: [{ text: prompt }] }],
-    generationConfig: {
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          title: { type: Type.STRING },
-          introduction: { type: Type.STRING },
-          questions: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                id: { type: Type.INTEGER },
-                questionText: { type: Type.STRING },
-                options: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING }
+    const response = await ai.models.generateContent({
+      model: "gemini-1.5-flash",
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            introduction: { type: Type.STRING },
+            questions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  id: { type: Type.INTEGER },
+                  questionText: { type: Type.STRING },
+                  options: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING }
+                  },
+                  correctOptionIndex: { type: Type.INTEGER },
+                  explanation: { type: Type.STRING },
+                  hint: { type: Type.STRING }
                 },
-                correctOptionIndex: { type: Type.INTEGER },
-                explanation: { type: Type.STRING },
-                hint: { type: Type.STRING }
-              },
-              required: ["id", "questionText", "options", "correctOptionIndex", "explanation", "hint"]
+                required: ["id", "questionText", "options", "correctOptionIndex", "explanation", "hint"]
+              }
             }
-          }
-        },
-        required: ["title", "introduction", "questions"]
+          },
+          required: ["title", "introduction", "questions"]
+        }
       }
-    }
-  });
+    });
 
-  const text = response.response.text();
-  const parsedResponse = JSON.parse(text || "{}");
-  return { success: true, data: parsedResponse };
+    const text = response.text || "{}";
+    const parsedResponse = JSON.parse(text);
+    return { success: true, data: parsedResponse };
+  } catch (error: any) {
+    console.error("Gemini Practice Error:", error);
+    return {
+      success: false,
+      error: error.message || "發生未知錯誤"
+    };
+  }
 }
