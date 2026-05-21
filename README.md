@@ -2,6 +2,8 @@
 
 這是一個基於 Google Gemini API 的英文聊天輔助應用，專為 GitHub Pages 靜態託管優化。
 
+[Demo](https://toydogcat.github.io/chat-partner-gemini/)
+
 ## 特色
 
 - **完全靜態**：無須後端伺服器，可直接部署在 GitHub Pages。

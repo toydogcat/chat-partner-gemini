@@ -230,6 +230,18 @@ export default function Sidebar({
             </button>
           </div>
         </section>
+
+        {/* Vercount / Busuanzi Statistics */}
+        <div className="mt-6 pt-4 border-t border-[#E8DCCA] text-[10px] text-[#5A5A40] opacity-60 space-y-1 font-medium">
+          <div id="busuanzi_container_site_pv" className="flex justify-between">
+            <span>總瀏覽量 Site PV:</span>
+            <span id="busuanzi_value_site_pv">-</span>
+          </div>
+          <div id="busuanzi_container_site_uv" className="flex justify-between">
+            <span>訪客人數 Site UV:</span>
+            <span id="busuanzi_value_site_uv">-</span>
+          </div>
+        </div>
       </div>
 
       {/* Bottom Configuration Area */}

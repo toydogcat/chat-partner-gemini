@@ -63,6 +63,20 @@ export default function App() {
   const recognitionRef = useRef<any>(null);
   const waveIntervalRef = useRef<any>(null);
 
+  // Vercount (Busuanzi compatible) script injection
+  useEffect(() => {
+    if (document.querySelector('script[data-vercount="true"]')) {
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.async = true;
+    script.src = 'https://www.vercount.one/js';
+    script.crossOrigin = 'anonymous';
+    script.dataset.vercount = 'true';
+    document.body.appendChild(script);
+  }, []);
+
   // Sync session messages to localStorage
   useEffect(() => {
     localStorage.setItem('linguaflow_messages_v1', JSON.stringify(messages));
